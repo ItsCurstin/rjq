@@ -1,0 +1,77 @@
+name: Nightly
+
+on:
+  schedule:
+    # Run every day at 2 AM UTC
+    - cron: "0 2 * * *"
+  workflow_dispatch: # Allow manual trigger
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  nightly-test:
+    name: Nightly Rust Test
+    runs-on: ubuntu-latest
+    continue-on-error: true # Don't fail if nightly is broken
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Nightly
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: nightly-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build with nightly
+        run: cargo build --verbose
+
+      - name: Test with nightly
+        run: cargo test --verbose
+
+      - name: Run clippy with nightly
+        run: cargo clippy --all-targets --all-features
+
+  benchmark:
+    name: Performance Benchmark
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Create large test file
+        run: |
+          python3 -c "
+          import json
+          data = {'users': [{'name': f'User{i}', 'age': 20+i, 'active': i%2==0} for i in range(10000)]}
+          with open('large_test.json', 'w') as f:
+              json.dump(data, f)
+          "
+
+      - name: Build release
+        run: cargo build --release
+
+      - name: Benchmark queries
+        run: |
+          echo "=== Performance Benchmarks ==="
+          echo "Query: users[0].name"
+          time ./target/release/rjq --file large_test.json --query "users[0].name"
+
+          echo "Query: users[9999].age"  
+          time ./target/release/rjq --file large_test.json --query "users[9999].age"
+
+          echo "Filter: users[?(@.age==\"25\")]"
+          time ./target/release/rjq --file large_test.json --query "users[?(@.age==\"25\")]"
